@@ -261,6 +261,14 @@ những phần không đòi hỏi tài nguyên cục bộ.
   > Reveal Nf3; Tactics depth 8, Show answer + best line + localStorage;
   > Batch depth 6, Pause giữ queue, Resume xong 2 ván, link đúng, reload
   > khôi phục kết quả; CSP/console/network sạch).
+  > Đã deploy live 2026-12-23 (image build mới, asset
+  > `index-UWyOUV0G.js`/`index-SXntoY3e.css`, container healthy, health ok);
+  > smoke headless live đạt cả 3 tab (Guess e4 +2 → Continue 1...e5 → Reveal;
+  > Tactics depth 8, Show answer + best line + localStorage; Batch depth 6,
+  > Pause giữ queue, Resume xong 2 ván, link đúng, sau reload chọn lại CSDL
+  > thấy 2 kết quả; CSP chỉ còn `style-src-elem inline` do Kaspersky inject,
+  > không lỗi console app/network). Sau smoke live còn đúng 5 CSDL thật, user
+  > `admin`, 0 saved search, 0 repertoire.
 
 ---
 
