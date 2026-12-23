@@ -852,7 +852,11 @@ fn the_page_and_health_are_served_with_safe_headers() {
     assert_eq!(c.get("/api/health").ok().json(), json!({ "status": "ok" }));
     let page = c.get("/").ok();
     assert!(page.header("content-type").unwrap().starts_with("text/html"));
-    assert!(page.header("content-security-policy").unwrap().contains("default-src 'self'"));
+    let csp = page.header("content-security-policy").unwrap();
+    assert!(csp.contains("default-src 'self'"));
+    // Stockfish 19 runs as a Web Worker with WebAssembly (NET-09).
+    assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval'"));
+    assert!(csp.contains("worker-src 'self'"));
     assert_eq!(page.header("x-frame-options"), Some("DENY"));
     let api = c.get("/api/setup").ok();
     assert_eq!(api.header("cache-control"), Some("no-store"));

@@ -1,30 +1,45 @@
 //! Reading a database: pages of the game list (sorted, filtered by header
 //! search), one game, and the position tree with its top games and lines
-//! (the app's Reference tab, OPEN-14).
+//! (the app's Reference tab, OPEN-14). Saving a game: adding games or
+//! replacing one, as a job that takes the database's writer slot.
 
 use std::sync::Arc;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use chess_core::pgn::write_game;
+use axum::http::StatusCode;
+use chess_core::game::Game;
+use chess_core::pgn::{PgnReader, write_game};
 use chess_core::position;
 use chess_core::shakmaty::Chess;
 use chess_db::reference::LINES_JOB_GAMES;
-use chess_db::{GameId, IndexPlan, NoProgress, find_position, reference_lines, reference_overview};
+use chess_db::{
+    GameId, IndexPlan, NoProgress, PreparedGame, find_position, reference_lines, reference_overview,
+};
+use chess_jobs::JobError;
 
 use crate::access::require;
+use crate::audit::Target;
 use crate::auth::Auth;
 use crate::error::{ApiError, ApiResult};
 use crate::jobs::{thousands, to_job_error};
 use crate::listing::{ListFor, Listing, compacted_since, listing, parse_fen, renumbered};
 use crate::pool::{LinesKey, OpenDb, writer_busy};
-use crate::routes::imports::{index_within_quota, room};
+use crate::routes::imports::{busy, index_within_quota, quota_exceeded, room};
+use crate::routes::json_body;
+use crate::routes::maintenance::{check_epoch, check_epoch_now};
 use crate::store::{DbMeta, User};
 use crate::wire::{
     Access, FenQuery, GameDto, GamePage, GameRowDto, GamesAnswer, GamesQuery, HeadersDto, OpeningDto,
-    ReferenceDto, ReferenceLinesDto, lines_dto, notation_of, reference_dto,
+    ReferenceDto, ReferenceLinesDto, SaveGame, SaveStartedDto, lines_dto, notation_of, reference_dto,
 };
 use crate::{AppState, blocking};
+
+/// The most a save's PGN may take: bulk goes through the import route.
+const MAX_SAVE_PGN: usize = 1024 * 1024;
+/// Games a save writes at most at once.
+const MAX_SAVE_GAMES: usize = 100;
 
 /// A page of the game list: `?sort=white&desc=true&offset=0&limit=50`, plus
 /// any header criteria (`white=`, `black=`, `text=`, `yearFrom=`…), `fen=`
@@ -210,4 +225,155 @@ pub async fn lines(
         Ok(Json(ReferenceLinesDto::Job { job, games }))
     })
     .await
+}
+
+/// The games in a PGN sent to save. A game with a warning (an unreadable
+/// move dropped) is refused rather than saved incomplete.
+fn save_games(pgn: &str) -> ApiResult<Vec<Game>> {
+    if pgn.trim().is_empty() {
+        return Err(ApiError::bad_request("The PGN is empty"));
+    }
+    let mut games = Vec::new();
+    for parsed in PgnReader::new(pgn.as_bytes()) {
+        let parsed = parsed.map_err(|e| ApiError::bad_request(format!("The PGN can't be read: {e}")))?;
+        let Some(game) = parsed.game else {
+            let why = parsed.warnings.first().map_or("it can't be read", |w| w.message.as_str());
+            return Err(ApiError::bad_request(format!(
+                "Game {} in the PGN was skipped: {why}",
+                parsed.index + 1
+            )));
+        };
+        if let Some(w) = parsed.warnings.first() {
+            return Err(ApiError::bad_request(format!(
+                "Game {} in the PGN has a move that can't be read: {}",
+                parsed.index + 1,
+                w.message
+            )));
+        }
+        if game.mainline_len() == 0 && game.headers == chess_core::game::Headers::default() {
+            return Err(ApiError::bad_request("The PGN isn't a game: it has no headers and no moves"));
+        }
+        games.push(game);
+        if games.len() > MAX_SAVE_GAMES {
+            return Err(ApiError::bad_request(format!(
+                "Save at most {MAX_SAVE_GAMES} games at once: import a PGN file for more"
+            )));
+        }
+    }
+    if games.is_empty() {
+        return Err(ApiError::bad_request("The PGN has no game"));
+    }
+    Ok(games)
+}
+
+/// Checks the save may run now and starts it as a job holding the database's
+/// writer slot (so imports and compactions wait for it, or it waits for
+/// them: busy, 409). Blocking.
+fn start_save(
+    state: &Arc<AppState>,
+    auth: &Auth,
+    meta: DbMeta,
+    req: SaveGame,
+    replace: Option<GameId>,
+) -> ApiResult<SaveStartedDto> {
+    if req.pgn.len() > MAX_SAVE_PGN {
+        return Err(ApiError::too_large(format!(
+            "A saved game's PGN can have at most {} KB: import a PGN file for more",
+            MAX_SAVE_PGN / 1024
+        )));
+    }
+    check_epoch(&meta, req.id_epoch)?;
+    let games = save_games(&req.pgn)?;
+    if replace.is_some() && games.len() != 1 {
+        return Err(ApiError::bad_request("Replacing a game takes a PGN with one game"));
+    }
+    if room(state, &meta)? == Some(0) {
+        return Err(quota_exceeded());
+    }
+    let open = state.open_db(&meta.id)?;
+    let mut writer = open.writer.lock().expect("writer lock");
+    if writer_busy(&writer, &state.jobs.manager) {
+        return Err(busy());
+    }
+    // With the writer slot held no compaction runs: the epoch and the game
+    // count hold the ids this save writes.
+    let first = {
+        let db = open.lock();
+        check_epoch_now(state, &meta.id, req.id_epoch)?;
+        match replace {
+            Some(id) if id >= db.count() => return Err(ApiError::not_found()),
+            Some(id) => id,
+            None => db.count(),
+        }
+    };
+    let count = games.len() as u32;
+    let st = state.clone();
+    let o = open.clone();
+    let m = meta.clone();
+    let epoch = req.id_epoch;
+    let label = match (replace, count) {
+        (Some(_), _) => format!("Saving a game into {}", meta.name),
+        (None, 1) => format!("Adding a game to {}", meta.name),
+        (None, n) => format!("Adding {} games to {}", thousands(u64::from(n)), meta.name),
+    };
+    let job = state.jobs.spawn("save", label, (&meta.id, &meta.name), &auth.user, move |ctx| {
+        {
+            let mut db = o.lock();
+            check_epoch_now(&st, &m.id, epoch).map_err(|e| JobError::Failed(e.message))?;
+            match replace {
+                Some(id) => db.replace(id, &games[0]).map_err(to_job_error)?,
+                None => {
+                    let prepared: Vec<PreparedGame> = games.iter().map(PreparedGame::new).collect();
+                    db.append_prepared(&prepared).map_err(to_job_error)?;
+                }
+            }
+        }
+        index_within_quota(&st, &o, &m, ctx)?;
+        Ok(match (replace, count) {
+            (Some(_), _) => "Saved the game".to_owned(),
+            (None, 1) => "Added 1 game".to_owned(),
+            (None, n) => format!("Added {} games", thousands(u64::from(n))),
+        })
+    });
+    *writer = Some(job);
+    let action = if replace.is_some() { "games.save" } else { "games.add" };
+    let detail = Some(format!("{count} games"));
+    state.audit(action, Some(&auth.user), Target::Database(&meta), detail, Some(&auth.client));
+    Ok(SaveStartedDto { job, game: first, count })
+}
+
+/// `POST /api/databases/{id}/games`: adds the games of a PGN (write access),
+/// as a job. Answers 202 with the job and the ids the games take.
+pub async fn add(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<(StatusCode, Json<SaveStartedDto>)> {
+    let saved = blocking(move || {
+        let (meta, _) = require(&state.store, &auth.user, &id, Access::Write)?;
+        let req: SaveGame = json_body(&body)?;
+        start_save(&state, &auth, meta, req, None)
+    })
+    .await?;
+    Ok((StatusCode::ACCEPTED, Json(saved)))
+}
+
+/// `PUT /api/databases/{id}/games/{game}`: replaces a game's headers and
+/// moves with a PGN of one game (write access), as a job. The game keeps
+/// its id and whether it's marked as deleted.
+pub async fn save(
+    State(state): State<Arc<AppState>>,
+    auth: Auth,
+    Path((id, game)): Path<(String, String)>,
+    body: Bytes,
+) -> ApiResult<(StatusCode, Json<SaveStartedDto>)> {
+    let saved = blocking(move || {
+        let (meta, _) = require(&state.store, &auth.user, &id, Access::Write)?;
+        let game: GameId = game.parse().map_err(|_| ApiError::not_found())?;
+        let req: SaveGame = json_body(&body)?;
+        start_save(&state, &auth, meta, req, Some(game))
+    })
+    .await?;
+    Ok((StatusCode::ACCEPTED, Json(saved)))
 }

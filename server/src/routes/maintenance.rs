@@ -49,13 +49,13 @@ pub(crate) fn stale_ids() -> ApiError {
     )
 }
 
-fn check_epoch(meta: &DbMeta, epoch: Option<u64>) -> ApiResult<()> {
+pub(crate) fn check_epoch(meta: &DbMeta, epoch: Option<u64>) -> ApiResult<()> {
     if epoch.is_some_and(|e| e != meta.id_epoch) { Err(stale_ids()) } else { Ok(()) }
 }
 
 /// The same with the database's `idEpoch` as it is now: called holding the
 /// database's lock, which a compaction holds from bumping it to its end.
-fn check_epoch_now(state: &AppState, id: &str, epoch: Option<u64>) -> ApiResult<()> {
+pub(crate) fn check_epoch_now(state: &AppState, id: &str, epoch: Option<u64>) -> ApiResult<()> {
     let Some(epoch) = epoch else { return Ok(()) };
     let meta = state.store.database(id)?.ok_or_else(ApiError::not_found)?;
     check_epoch(&meta, Some(epoch))

@@ -4,6 +4,7 @@
 export type Role = "admin" | "user";
 export type Visibility = "private" | "shared" | "server";
 export type Access = "read" | "write" | "owner";
+export type ShareAccess = "read" | "write";
 export type JobState = "running" | "done" | "failed" | "cancelled" | "interrupted";
 
 export interface Me {
@@ -138,6 +139,20 @@ export interface Database {
   sizeBytes: number;
   quotaBytes: number | null;
   createdAt: number;
+  /** Bumped by each compaction, which renumbers the games. */
+  idEpoch: number;
+  /** Only on one database's info (`GET /api/databases/{id}`). */
+  index?: IndexStatus;
+}
+
+/** State of a database's position index (SRCH-04). */
+export interface IndexStatus {
+  built: boolean;
+  /** Games `0..covered` are indexed. */
+  covered: number;
+  upToDate: boolean;
+  maxPly: number;
+  sizeBytes: number;
 }
 
 export interface AdminJob {
@@ -201,3 +216,239 @@ export interface NewToken {
   name: string;
   token: string;
 }
+
+export interface GameRow {
+  id: number;
+  white: string;
+  whiteElo: number | null;
+  black: string;
+  blackElo: number | null;
+  result: string;
+  date: string;
+  event: string;
+  site: string;
+  round: string;
+  eco: string;
+  annotator: string;
+  plies: number;
+  deleted: boolean;
+  hasVariations: boolean;
+  hasComments: boolean;
+  hasAnnotations: boolean;
+  hasSetup: boolean;
+  opening: string;
+}
+
+export interface GamePage {
+  total: number;
+  offset: number;
+  rows: GameRow[];
+}
+
+export type GamesAnswer = ({ kind: "ready" } & GamePage) | { kind: "job"; job: number };
+
+/** A chessground drawing on a move: arrow (`dest` set) or circled square. */
+export interface Shape {
+  orig: string;
+  dest?: string;
+  brush: "green" | "red" | "blue" | "yellow" | string;
+}
+
+export interface NotationMove {
+  id: number;
+  san: string;
+  uci: string;
+  moveNumber: number;
+  white: boolean;
+  nags: number[];
+  commentBefore: string;
+  commentAfter: string;
+  clock: string | null;
+  eval: string | null;
+  shapes?: Shape[];
+  variations: NotationMove[][];
+}
+
+export interface Notation {
+  rootComment: string;
+  moves: NotationMove[];
+}
+
+export interface Opening {
+  eco: string;
+  name: string;
+}
+
+/** A game's headers, as the app's `HeadersDto`. */
+export interface Headers {
+  event: string;
+  site: string;
+  date: string;
+  round: string;
+  white: string;
+  black: string;
+  result: string;
+  whiteElo: number | null;
+  blackElo: number | null;
+  eco: string;
+  annotator: string;
+  extra: [string, string][];
+}
+
+export interface GameDetail {
+  id: number;
+  row: GameRow;
+  headers: Headers;
+  startFen: string | null;
+  pgn: string;
+  notation: Notation;
+  opening: Opening | null;
+}
+
+/** What saving games started: its job and the game ids it writes. */
+export interface SaveStarted {
+  job: number;
+  game: number;
+  count: number;
+}
+
+/** A database shared with one user (`GET /api/databases/{id}/shares`). */
+export interface Share {
+  username: string;
+  access: ShareAccess;
+}
+
+/** A database offered to another user (`GET /api/transfers`). */
+export interface Transfer {
+  database: string;
+  name: string;
+  from: string;
+  to: string;
+  visibility: Visibility;
+  games: number;
+  sizeBytes: number;
+  createdAt: number;
+}
+
+export interface Transfers {
+  incoming: Transfer[];
+  outgoing: Transfer[];
+}
+
+// ---- the position tree and the Reference tab (OPEN-14) ------------------
+
+export interface TreeRow {
+  uci: string | null;
+  san: string | null;
+  games: number;
+  whiteWins: number;
+  draws: number;
+  blackWins: number;
+  /** Score for the side to move, 0…1. */
+  score: number;
+  avgElo: number | null;
+  /** Performance rating of the side to move with this move. */
+  performance: number | null;
+  lastYear: number | null;
+}
+
+export interface Hot {
+  recent: number;
+  share: number;
+  allShare: number;
+  trend: "up" | "down" | null;
+}
+
+export interface BestPlayer {
+  name: string;
+  surname: string;
+  elo: number;
+}
+
+export interface ReferenceMove {
+  row: TreeRow;
+  hot: Hot | null;
+  best: BestPlayer[];
+}
+
+export interface TopGame {
+  id: number;
+  white: string;
+  whiteElo: number | null;
+  black: string;
+  blackElo: number | null;
+  result: string;
+  year: number | null;
+  event: string;
+  /** Ply where the game first reaches the position. */
+  ply: number;
+}
+
+/** `GET /api/databases/{id}/tree?fen=` */
+export interface ReferenceTree {
+  fen: string;
+  opening: Opening | null;
+  total: TreeRow;
+  moves: ReferenceMove[];
+  recentFrom: number | null;
+  recentTo: number | null;
+  topGames: TopGame[];
+  indexed: boolean;
+  partial: boolean;
+  beyondIndex: boolean;
+  maxPly: number;
+}
+
+export interface LinePosition {
+  fen: string;
+  san: string | null;
+  uci: string | null;
+  ply: number;
+  moveNumber: number;
+  white: boolean;
+}
+
+export interface ReferenceLine {
+  positions: LinePosition[];
+  games: number;
+  whiteWins: number;
+  draws: number;
+  blackWins: number;
+  score: number;
+  lastYear: number | null;
+  avgElo: number | null;
+}
+
+export interface Lines {
+  fen: string;
+  games: number;
+  mainLine: ReferenceLine | null;
+  lines: ReferenceLine[];
+}
+
+/** `GET /api/databases/{id}/lines?fen=` */
+export type LinesAnswer = { kind: "ready"; lines: Lines } | { kind: "job"; job: number; games: number };
+
+/** A row of a search across databases (SRCH-13). */
+export interface SearchRow {
+  database: string;
+  databaseName: string;
+  row: GameRow;
+}
+
+export interface SearchDatabase {
+  id: string;
+  name: string;
+  total: number;
+}
+
+export interface SearchPage {
+  total: number;
+  offset: number;
+  databases: SearchDatabase[];
+  rows: SearchRow[];
+}
+
+export type SearchAnswer =
+  | ({ kind: "ready" } & SearchPage)
+  | { kind: "job"; job: number; database: string };

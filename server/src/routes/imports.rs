@@ -295,7 +295,7 @@ fn run(state: &AppState, import: &Import, ctx: &JobContext) -> Result<String, Jo
     Ok(msg)
 }
 
-fn quota_exceeded() -> ApiError {
+pub(crate) fn quota_exceeded() -> ApiError {
     ApiError::new(
         StatusCode::INSUFFICIENT_STORAGE,
         "quotaExceeded",
@@ -303,7 +303,7 @@ fn quota_exceeded() -> ApiError {
     )
 }
 
-fn busy() -> ApiError {
+pub(crate) fn busy() -> ApiError {
     ApiError::conflict("An import or index build runs on this database: wait for it to finish")
 }
 

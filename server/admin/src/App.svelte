@@ -6,13 +6,16 @@
   import Audit from "./pages/Audit.svelte";
   import BackupsPage from "./pages/Backups.svelte";
   import Databases from "./pages/Databases.svelte";
+  import DatabaseView from "./pages/DatabaseView.svelte";
   import Disk from "./pages/Disk.svelte";
   import Forgot from "./pages/Forgot.svelte";
   import Import from "./pages/Import.svelte";
   import Invites from "./pages/Invites.svelte";
   import Jobs from "./pages/Jobs.svelte";
   import Login from "./pages/Login.svelte";
+  import Play from "./pages/Play.svelte";
   import Reset from "./pages/Reset.svelte";
+  import SearchPage from "./pages/SearchPage.svelte";
   import Setup from "./pages/Setup.svelte";
   import Signup from "./pages/Signup.svelte";
   import TwicPage from "./pages/Twic.svelte";
@@ -22,6 +25,8 @@
     { id: "users", label: "Users" },
     { id: "invites", label: "Invites" },
     { id: "databases", label: "Databases" },
+    { id: "search", label: "Search" },
+    { id: "play", label: "Play" },
     { id: "import", label: "Import" },
     { id: "twic", label: "TWIC" },
     { id: "jobs", label: "Jobs" },
@@ -31,20 +36,47 @@
     { id: "account", label: "Account" },
   ] as const;
   type PageId = (typeof PAGES)[number]["id"];
-  /** Pages for users who aren't admins: their own account only (a players' UI is NET-09). */
-  const USER_PAGES = PAGES.filter((p) => p.id === "account");
+  /** Pages for users who aren't admins: their own account, databases and cross-database search. */
+  const USER_PAGES = PAGES.filter(
+    (p) => p.id === "account" || p.id === "databases" || p.id === "search" || p.id === "play",
+  );
+  const USER_PAGE_IDS = ["account", "databases", "search", "play"];
 
   let phase = $state<"loading" | "setup" | "login" | "ready" | "error">("loading");
   let me = $state<Me | null>(null);
   let page = $state<PageId>(fromHash());
+  let selectedDb = $state<string | null>(dbFromHash());
+  /** From the hash: a game to open in the database view, or its new-game editor. */
+  let selectedGameId = $state<number | null>(gameFromHash());
+  let creatingNew = $state<boolean>(newFromHash());
   /** A page reached by a link, signed in or not: an invite, a reset link, "Forgot password". */
   let linkPage = $state(publicPage());
   let status = $state<SetupStatus | null>(null);
   let loadError = $state("");
 
+  function dbFromHash(): string | null {
+    const h = location.hash.replace(/^#\/?/, "");
+    const m = /^databases\/([0-9a-zA-Z_-]+)(?:\/(?:games\/(\d+)|(new)))?$/.exec(h);
+    return m ? m[1] : null;
+  }
+
+  function gameFromHash(): number | null {
+    const h = location.hash.replace(/^#\/?/, "");
+    const m = /^databases\/[0-9a-zA-Z_-]+\/games\/(\d+)$/.exec(h);
+    return m ? Number(m[1]) : null;
+  }
+
+  function newFromHash(): boolean {
+    const h = location.hash.replace(/^#\/?/, "");
+    return /^databases\/[0-9a-zA-Z_-]+\/new$/.test(h);
+  }
+
   function fromHash(): PageId {
     const h = location.hash.replace(/^#\/?/, "");
-    return (PAGES.find((p) => p.id === h)?.id ?? "users") as PageId;
+    if (h.startsWith("databases/") || h === "databases") return "databases";
+    const found = PAGES.find((p) => p.id === h)?.id;
+    if (found) return found;
+    return me && me.role !== "admin" ? "databases" : "users";
   }
 
   function publicPage(): { kind: "invite" | "reset"; token: string } | { kind: "signup" | "forgot" } | null {
@@ -60,6 +92,7 @@
       const m = await api.me();
       setCsrf(m.csrfToken);
       me = m;
+      if (m.role !== "admin" && !USER_PAGE_IDS.includes(page)) page = "databases";
       phase = "ready";
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
@@ -80,6 +113,7 @@
   function signedIn(m: Me) {
     setCsrf(m.csrfToken);
     me = m;
+    if (m.role !== "admin" && !USER_PAGE_IDS.includes(page)) page = "databases";
     phase = "ready";
   }
 
@@ -96,6 +130,9 @@
   onMount(() => {
     const onHash = () => {
       page = fromHash();
+      selectedDb = dbFromHash();
+      selectedGameId = gameFromHash();
+      creatingNew = newFromHash();
       linkPage = publicPage();
       if (!me && !status) void load();
     };
@@ -145,7 +182,9 @@
     <div class="brand">Chess server</div>
     <nav>
       {#each USER_PAGES as p (p.id)}
-        <a href={`#/${p.id}`} class="active" aria-current="page">{p.label}</a>
+        <a href={`#/${p.id}`} class:active={page === p.id} aria-current={page === p.id ? "page" : undefined}
+          >{p.label}</a
+        >
       {/each}
     </nav>
     <div class="who">
@@ -154,11 +193,22 @@
     </div>
   </header>
   <main>
-    <p class="muted small intro">
-      Your account on the chess server. The databases are reached through the API (and, later, the desktop app);
-      the server's pages are for its admin.
-    </p>
-    <Account />
+    {#if selectedDb}
+      <DatabaseView
+        dbId={selectedDb}
+        initialGameId={selectedGameId}
+        initialNew={creatingNew}
+        onBack={() => { location.hash = "#/databases"; }}
+      />
+    {:else if page === "account"}
+      <Account />
+    {:else if page === "search"}
+      <SearchPage />
+    {:else if page === "play"}
+      <Play username={me.username} />
+    {:else}
+      <Databases admin={false} />
+    {/if}
   </main>
 {:else}
   <header>
@@ -176,12 +226,23 @@
     </div>
   </header>
   <main>
-    {#if page === "users"}
+    {#if selectedDb}
+      <DatabaseView
+        dbId={selectedDb}
+        initialGameId={selectedGameId}
+        initialNew={creatingNew}
+        onBack={() => { location.hash = "#/databases"; }}
+      />
+    {:else if page === "users"}
       <Users {me} />
     {:else if page === "invites"}
       <Invites />
     {:else if page === "databases"}
-      <Databases />
+      <Databases admin={true} />
+    {:else if page === "search"}
+      <SearchPage />
+    {:else if page === "play"}
+      <Play username={me.username} />
     {:else if page === "import"}
       <Import />
     {:else if page === "jobs"}
@@ -244,10 +305,6 @@
     display: flex;
     gap: 0.7rem;
     align-items: center;
-  }
-
-  .intro {
-    margin: 0 0 1rem;
   }
 
   main {

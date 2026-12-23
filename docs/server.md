@@ -2,21 +2,22 @@
 
 A self-hosted server that keeps several users' databases and runs searches on
 them, like ChessBase's online database but on your own machine or VPS. This
-is **phase 1**: accounts, permissions, reading and searching games over a
-JSON API, imports, and a web UI for the admin. The code is in `server/`
-(binary crate `chess-server`); conventions for working on it are in
+covers **phases 2 and 3** of the web plan: accounts, permissions, reading,
+searching and editing games over a JSON API, imports, a web UI shared by the
+admin and players, a blunder check of a whole game and playing the engine in
+the browser. The code is in `server/` (binary crate `chess-server`);
+conventions for working on it are in
 [`server/AGENTS.md`](../server/AGENTS.md).
 
-Besides reading and imports it has: the games reaching a position (SRCH-03),
-PGN export, searches across databases (SRCH-13), deleting games, duplicates
-(DB-08) and compaction, deleting users, ownership transfers, invites and
-reset links, jobs that survive a restart, online backups, rate limits, an
-audit log, metrics and TWIC updates (NET-06).
+Besides reading and imports it has: editing and saving games, the games
+reaching a position (SRCH-03), PGN export, searches across databases
+(SRCH-13), deleting games, duplicates (DB-08) and compaction, deleting users,
+ownership transfers, invites and reset links, jobs that survive a restart,
+online backups, rate limits, an audit log, metrics and TWIC updates (NET-06).
 
-Not in phase 1 (see [What's next](#whats-next)): editing games, sync with the
-desktop app, the desktop client, an offline copy of a database, parallel
-queries on one database, a web UI for players (NET-09), encrypted
-("sealed") databases.
+Not yet (see [What's next](#whats-next)): personal opening books, tactics
+training, sync with the desktop app, the desktop client, an offline copy of a
+database, parallel queries on one database, encrypted ("sealed") databases.
 
 ## Architecture
 
@@ -51,7 +52,15 @@ queries on one database, a web UI for players (NET-09), encrypted
   log's retention, idle databases, scheduled backups and TWIC checks.
 - **The admin UI** (Svelte 5, `server/admin/`) is built into `dist/` and
   embedded in the binary (`server/build.rs`); it fetches nothing from the
-  network.
+  network. It is also the browser player (NET-09): the game list/filters,
+  board and notation viewer, opening tree/lines reference and engine panel.
+  **Stockfish 19 Lite** (single-thread WebAssembly, GPL-3.0, licence in
+  `admin/public/engine/`) ships beside the UI and runs in a Web Worker in the
+  user's browser, so analysis costs the server no CPU. The CSP is
+  `default-src 'self'; img-src 'self' data:; style-src 'self';
+  script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self';
+  frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, and `.wasm`
+  files are served as `application/wasm` (`server/src/ui.rs`).
 
 ## The data directory
 
@@ -321,7 +330,9 @@ desktop client can share the types later.
 | `PUT /api/databases/{id}/transfer` | owner | `{username}`: offers the database to that user (replacing an earlier offer) |
 | `DELETE /api/databases/{id}/transfer` | owner | Withdraws the offer |
 | `GET /api/databases/{id}/games` | read | A page of the game list (below) |
-| `GET /api/databases/{id}/games/{n}` | read | One game: `row`, `headers`, `pgn`, `startFen`, `notation` (the move tree with comments, NAGs, clocks and evals), `opening` |
+| `GET /api/databases/{id}/games/{n}` | read | One game: `row`, `headers`, `pgn`, `startFen`, `notation` (the move tree with comments, NAGs, clocks, evals and coloured shapes), `opening` |
+| `POST /api/databases/{id}/games` | write | `{pgn, idEpoch?}`: adds the PGN's games (1 to 100, at most 1 MiB) as a job → `202 {job, game, count}`, where `game` is the first id. The body is parsed only after the permission check; an empty PGN, a game with no headers and no moves, a game the reader skips or a move it can't read, a stale `idEpoch` (409 `staleIds`), a full quota (507 `quotaExceeded`) or a running write job (409) refuses the whole save |
+| `PUT /api/databases/{id}/games/{n}` | write | `{pgn, idEpoch?}`: replaces game *n* with a PGN of exactly one game, as the same kind of job; it keeps its id and deleted mark. 404 for a game that doesn't exist, with the same 409/507 checks |
 | `GET /api/databases/{id}/export.pgn` | read | The games the game list shows for the same criteria (all but the deleted ones by default; `fen=`, `sort=`… as below), in its order, as one PGN file (`Content-Disposition: attachment`). Streamed as it's written, never held in memory; `202 {"kind":"job"}` like the list while the position index is far behind. `X-Id-Epoch` says the numbering it used. For a copy kept on another computer (the app's "From my server"): `idFrom=`, `idTo=` take only the games numbered in that range (in id order: no `sort`), and `X-Next-Id` says the first number it didn't cover; `idEpoch=` is refused (409 `staleIds`) once a compaction numbered the games again |
 | `GET /api/databases/{id}/tree?fen=` | read | The position tree with Hot, best players and top games (`chess_db::reference_overview`); the start when no FEN |
 | `GET /api/databases/{id}/lines?fen=` | read | The main line and lines (`reference_lines`): `{"kind":"ready","lines":…}`, or from 50,000 games `{"kind":"job","job":N,"games":…}`: ask again when the job is done |
@@ -335,6 +346,20 @@ desktop client can share the types later.
 | `GET /api/search?db=A&db=B…` | read on each | SRCH-13: the games of several databases in one list, with the game list's criteria (`fen=` too), sort and paging; `all=true` instead of `db=` searches every database one may read (at most 64). Naming a database one may not read answers 404 for the whole search, as every route does for it. `{"kind":"ready", total, offset, databases: [{id, name, total}], rows: [{database, databaseName, row}]}`, or `{"kind":"job", job, database}` while a database's position index is far behind |
 | `GET /api/jobs/{n}` | read on its database | Its state and progress; its import `report` for who started it and the owner |
 | `POST /api/jobs/{n}/cancel` | who started it, or the owner | |
+
+**Saving games**: `POST …/games` adds the games; `PUT …/games/{n}` replaces
+one. Both answer as soon as the job starts and do the write in the background:
+poll `GET /api/jobs/{n}` (or the game/list) until it's done. Send `idEpoch`
+from the database (`GET /api/databases/{id}`, a game list or the UI's state)
+to refuse the save (409 `staleIds`) when a compaction renumbered the games
+since; leave it out to skip the check. A save takes the database's writer
+slot, so an import or compaction running there answers 409 `busy` (and a save
+makes them wait), and the position index catches up after the write. The game
+detail's `notation` carries annotations as `commentBefore`, `commentAfter`,
+`nags`, `clock`, `eval` (from `[%clk]`, `[%eval]`) and `shapes` (from
+`[%csl …]` and `[%cal …]`, with `orig`, optional `dest` and brush
+`green`/`red`/`yellow`/`blue`); the desktop app's PGN writer and
+`admin/src/lib/chess.ts` write them back.
 
 **A page of games**: `offset`, `limit` (50, at most 500), `sort` (`id`,
 `white`, `black`, `whiteElo`, `blackElo`, `date`, `event`, `site`, `round`,
@@ -572,6 +597,37 @@ format is a few lines of text, not worth a crate.
   owner or the admin (jobs view) can cancel. A search for duplicates' groups
   are kept in memory only: find them again after a restart.
 
+## Blunder check and playing the engine (phase 3)
+
+Both run entirely in the browser on the shipped Stockfish 19 Lite WASM; the
+server has no new routes for them and computes nothing.
+
+- **Blunder check (ANL-01/04/06)**: in the game viewer, the *Blunder check*
+  panel evaluates every position of the main line (depth 6–16, default 10),
+  shows progress and a Cancel button, then a per-side summary (accuracy, ACPL
+  and counts of best/good/inaccuracy/mistake/blunder), an evaluation graph
+  (White's view, click a point or the move table to jump to that move) and a
+  table of moves with eval, centipawn loss, class and the engine's better
+  line. *Mark moves in game* writes the eval tag on every main-line move, the
+  NAG (?! / ? / ??) and `Better: …` comment on the bad ones, and the game is
+  saved with the usual *Save changes* (write access needed). Winning
+  chances/accuracy use the Lichess formulas; a move matching the engine's
+  best move is *best*; losses of 50/100/300 cp and more are inaccuracy,
+  mistake and blunder.
+- **Play vs engine (PLAY-01/02/09/11)**: the *Play* page (`#/play`) starts a
+  game as White or Black from the standard position, an entered FEN, or a
+  position carried over by *Play from here* in the game viewer (the side to
+  move there is the player, who moves first). It offers search depth 4–16
+  and an optional strength limit (`UCI_Elo`, 1320–3190, default on at 1600).
+  Playing uses the same board (click or drag, promotion dialog, Resign, New
+  game). When the player checkmates, draws, or resigns, the game is saved to
+  the chosen writable database, or to a private *My games* database created
+  on demand, or not at all (`Do not save`). The PGN carries White/Black/Event
+  `Play vs engine`/Date/Result, the engine's Elo, `Engine` extra tag, and
+  `SetUp`/`FEN` when it started from a position. The page shows the link to
+  the saved game and offers *Retry save* if saving failed. A failed save is
+  never silent.
+
 ## Limits, and what changes for many users
 
 Phase 1 is sized for a club or a team: a handful of concurrent users, a few
@@ -670,14 +726,12 @@ must offer them its source) is an open question for the project.
   local one, through an API token), with its DTOs and the server's shared
   in one crate; sync of a user's own databases; an offline copy per
   database.
-- Editing games on the server (write access beyond imports, deleting and
-  compaction).
 - Permanent game ids, so ids a client keeps survive a compaction (an
   `idEpoch` only says they changed).
 - Parallel queries on one database (see Limits): several readers per
   database instead of one mutex.
-- A web UI for players (NET-09); the web UI is the admin's, plus each
-  user's Account page.
+- Personal opening books (OPEN-05), opening drills (OPEN-10), tactics
+  training (TRN-01/03) and batch blunder checks (phase 4 of the plan).
 - An encrypted "sealed" visibility, so a database is unreadable on the
   server's disk.
 - Material and pattern search (SRCH-05/06), on the server as in the app.

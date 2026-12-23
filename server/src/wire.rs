@@ -8,7 +8,7 @@
 //! on serde, `chess-core` and `chess-db`, so it can move into a crate both
 //! use then; it's kept here until there is a second user.
 
-use chess_core::game::{Game, Headers, NodeId};
+use chess_core::game::{Game, Headers, NodeId, ShapeColor};
 use chess_core::notation::{self, san, uci};
 use chess_core::openings;
 use chess_core::position;
@@ -513,6 +513,31 @@ pub struct ChangedDto {
     pub changed: u32,
 }
 
+/// `POST /api/databases/{id}/games` (add games) and
+/// `PUT /api/databases/{id}/games/{game}` (replace one): the game, or games,
+/// as PGN.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveGame {
+    pub pgn: String,
+    /// The database's `idEpoch` the ids were read at: refused (409) if a
+    /// compaction renumbered the games since.
+    #[serde(default)]
+    pub id_epoch: Option<u64>,
+}
+
+/// What a save started: its job, and the games it writes (the replaced
+/// game, or the new games, by id).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveStartedDto {
+    pub job: u64,
+    /// The first id the save writes.
+    pub game: u32,
+    /// Games written (1 for a replacement).
+    pub count: u32,
+}
+
 /// `POST /api/databases/{id}/duplicates` (DB-08).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -909,6 +934,29 @@ impl From<&Headers> for HeadersDto {
     }
 }
 
+/// A chessground-compatible drawing: arrow (`dest` set) or circled square,
+/// as the app's `ShapeDto`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShapeDto {
+    pub orig: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dest: Option<String>,
+    pub brush: String,
+}
+
+impl From<&chess_core::game::Shape> for ShapeDto {
+    fn from(s: &chess_core::game::Shape) -> ShapeDto {
+        let brush = match s.color {
+            ShapeColor::Green => "green",
+            ShapeColor::Red => "red",
+            ShapeColor::Yellow => "yellow",
+            ShapeColor::Blue => "blue",
+        };
+        ShapeDto { orig: s.from.to_string(), dest: s.to.map(|t| t.to_string()), brush: brush.into() }
+    }
+}
+
 /// A move of the notation, as the app's `NotationMoveDto`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -924,6 +972,8 @@ pub struct NotationMoveDto {
     pub comment_after: String,
     pub clock: Option<String>,
     pub eval: Option<String>,
+    /// Arrows and highlighted squares drawn on this move.
+    pub shapes: Vec<ShapeDto>,
     /// Alternatives to this move, each a line starting with the alternative.
     pub variations: Vec<Vec<NotationMoveDto>>,
 }
@@ -967,6 +1017,7 @@ fn line(game: &Game, first: NodeId, mut pos: Chess) -> Vec<NotationMoveDto> {
             comment_after: node.comment_after.clone(),
             clock: command(game, id, "clk").map(str::to_owned),
             eval: command(game, id, "eval").map(str::to_owned),
+            shapes: node.shapes.iter().map(ShapeDto::from).collect(),
             variations,
         });
         pos.play_unchecked(mv);

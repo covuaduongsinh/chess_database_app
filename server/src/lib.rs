@@ -117,7 +117,11 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> ApiResult<T> + Send
     tokio::task::spawn_blocking(f).await.map_err(ApiError::internal)?
 }
 
-const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; \
+/// `wasm-unsafe-eval`: Stockfish 19's WebAssembly engine (NET-09), run in a
+/// Web Worker on the user's machine (`/engine/`, see its README). Workers
+/// and their module fetches are same-origin only.
+const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self'; \
+                   script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; \
                    connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 async fn security_headers(req: Request, next: Next) -> Response {
