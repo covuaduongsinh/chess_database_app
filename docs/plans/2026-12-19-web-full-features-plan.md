@@ -233,8 +233,34 @@ những phần không đòi hỏi tài nguyên cục bộ.
   > `server/admin` check + test 24/24 + build, `cargo clippy`, smoke headless
   > UI local đạt (lưu Ruy Lopez, 5 sao notation, ★ mine cột e4, Play nhảy tới
   > 3.Bb5, Delete xóa sạch highlight + API, CSP/console/network sạch).
-- [ ] Bài tập chiến thuật, đoán nước đi (TRN-01/03) nếu cần.
-- [ ] Batch blunder check chạy client hoặc job server có kiểm soát tải.
+- [x] Bài tập chiến thuật, đoán nước đi (TRN-01/03) nếu cần.
+  > TRN-03 Guess the move xong trong mã nguồn 2026-12-23:
+  > `components/GuessTrainer.svelte` — chọn CSDL/ván/bên đoán trên trang
+  > **Train** (`#/train`), khớp nước ván +2 điểm, Reveal 0 điểm, Continue
+  > chạy nước đối thủ; lưu lịch sử 8 phiên vào localStorage
+  > `chess.train.guess.v1`. TRN-01 Tactics trainer xong trong mã nguồn:
+  > `components/TacticsTrainer.svelte` — sinh puzzle từ thế cờ ngẫu nhiên
+  > trong ván của CSDL, Stockfish WASM depth 8–16 tìm best move/PV/eval,
+  > người dùng đi nước trên bàn (có phong cấp), đúng = solved, sai/Show
+  > answer hiện mũi tên + best line; lưu attempted/solved/streak/bestStreak
+  > và lịch sử vào `chess.train.tactics.v1`. Ghi rõ giới hạn: puzzle sinh từ
+  > ván người dùng, chưa có thư viện Lichess/themes/rating. Không thêm API
+  > server; mọi tính toán chạy trong trình duyệt.
+- [x] Batch blunder check chạy client hoặc job server có kiểm soát tải.
+  > ANL-03 xong trong mã nguồn 2026-12-23: `lib/review.ts` (`analyzeLine`
+  > dùng lại blunder check) + `components/BatchAnalysis.svelte` — lọc
+  > White/Black/Event/Result, Max games 10–200, Depth 6–16; gọi
+  > `analyzeLine` từng ván, lưu queue + kết quả theo CSDL vào
+  > `chess.train.batch.v1.<dbId>`; **Pause** giữ queue để **Resume** (kể cả
+  > sau reload), **Cancel batch** bỏ queue nhưng giữ kết quả, **Clear
+  > results** xóa cả hai; bảng accuracy/ACPL/blunders + depth + link về
+  > game viewer. Không dùng CPU server, không thêm API mới.
+  > Kiểm chứng local: `server/admin` svelte-check 0 lỗi/0 cảnh báo, `npm
+  > test` 26/26 (thêm 2 test `reviewFens`), `npm run build` đạt; smoke
+  > headless Chrome riêng đạt cả 3 tab (Guess e4 +2 → Continue 1...e5 →
+  > Reveal Nf3; Tactics depth 8, Show answer + best line + localStorage;
+  > Batch depth 6, Pause giữ queue, Resume xong 2 ván, link đúng, reload
+  > khôi phục kết quả; CSP/console/network sạch).
 
 ---
 
@@ -274,6 +300,18 @@ những phần không đòi hỏi tài nguyên cục bộ.
   màu, bấm **Save main line** để lưu dòng chính; nước thuộc kho có ★ trong
   notation và **★ mine** trong cây khai cuộc. Mỗi dòng có **Play** để phát lại
   trên bàn và **Delete** để xóa. Kho thuộc riêng từng người dùng.
+- **Huấn luyện:** menu **Train** (`#/train`) có 3 tab:
+  - *Guess the move*: chọn CSDL, ván, bên cần đoán rồi **Start training**;
+    đi nước đúng như ván (+2 điểm) hoặc **Reveal move** (0 điểm), **Continue**
+    để đối thủ đi tiếp. Điểm và lịch sử phiên lưu trong trình duyệt.
+  - *Tactics trainer*: chọn CSDL và Depth → **New tactic**; tìm nước tốt nhất
+    cho bên đang đi. Sai hoặc **Show answer** sẽ hiện mũi tên nước tốt nhất và
+    dòng engine. Điểm/chuỗi thắng lưu trong trình duyệt (puzzle sinh từ chính
+    ván trong CSDL của bạn, chưa có thư viện Lichess/theme/rating).
+  - *Batch analysis*: chọn CSDL, bộ lọc, Max games và Depth → **Start batch**;
+    xem thanh tiến độ, **Pause/Resume** (giữ hàng đợi kể cả sau khi tải lại
+    trang), **Cancel batch** (bỏ hàng đợi, giữ kết quả), **Clear results**.
+    Bảng kết quả có accuracy/ACPL/blunder từng bên, bấm tên ván để mở.
 - **Tải dữ liệu:** **Export PGN** ở đầu trang CSDL tải toàn bộ; trong ván có
   **Copy FEN / Copy PGN / Download PGN**.
 - **Tạo CSDL:** nút **New database** (chọn Private / Shared / Server-wide).

@@ -2,24 +2,26 @@
 
 A self-hosted server that keeps several users' databases and runs searches on
 them, like ChessBase's online database but on your own machine or VPS. This
-covers **phases 2 and 3** of the web plan: accounts, permissions, reading,
+covers **phases 2–4** of the web plan: accounts, permissions, reading,
 searching and editing games over a JSON API, imports, a web UI shared by the
-admin and players, a blunder check of a whole game and playing the engine in
-the browser. The code is in `server/` (binary crate `chess-server`);
+admin and players, a blunder check of a whole game, playing the engine and
+training in the browser. The code is in `server/` (binary crate `chess-server`);
 conventions for working on it are in
 [`server/AGENTS.md`](../server/AGENTS.md).
 
 Besides reading and imports it has: editing and saving games, the games
 reaching a position (SRCH-03), PGN export, searches across databases
 (SRCH-13), saved searches (SRCH-12), personal repertoire lines (OPEN-05),
-novelty checks against a reference database (OPEN-10), deleting games,
-duplicates (DB-08) and compaction, deleting users,
+novelty checks against a reference database (OPEN-10), a training page
+(guess the move, tactics and batch blunder checks, TRN-01/03 and ANL-03),
+deleting games, duplicates (DB-08) and compaction, deleting users,
 ownership transfers, invites and reset links, jobs that survive a restart,
 online backups, rate limits, an audit log, metrics and TWIC updates (NET-06).
 
 Not yet (see [What's next](#whats-next)): a full opening-book editor beyond
-saved repertoire lines, tactics training, sync with the desktop app, the
-desktop client, an offline copy of a database, parallel queries on one
+saved repertoire lines, opening drills, a Lichess puzzle library/themes or
+rating for the tactics trainer, sync with the desktop app, the desktop
+client, an offline copy of a database, parallel queries on one
 database, encrypted ("sealed") databases.
 
 ## Architecture
@@ -645,6 +647,39 @@ server has no new routes for them and computes nothing.
   index is incomplete, partial or limited in plies. Clicking a move jumps to
   the position after it. No new server routes are needed.
 
+## Training (phase 4)
+
+The **Train** page (`#/train`, in the menu for both the admin and players) has
+three tabs. All three run in the browser on the shipped Stockfish 19 Lite
+WASM; the server has no new routes for them and keeps no training data. Each
+tab stores its own progress and history in the browser's `localStorage`, so
+it stays on that browser and machine only (clearing site data resets it).
+
+- **Guess the move (TRN-03)**: pick a database, one of its games and the side
+  to guess (White, Black or both). The game is replayed on the board; a move
+  matching the game scores 2 points, **Reveal move** shows the game's move
+  for 0 points, and **Continue** plays the opponent's reply automatically.
+  The tab shows points, matched moves and accuracy, and saves a session
+  summary in `chess.train.guess.v1` when the game ends.
+- **Tactics trainer (TRN-01)**: picks positions from sampled games in a
+  database, asks the browser engine for the best move and its line (depth
+  8–16, default 12) and sets it as a puzzle. Making the best move on the
+  board (promotion dialog included) solves it; a wrong move or **Show
+  answer** shows the best move as an arrow and the engine's best line. The
+  tab tracks attempted/solved, accuracy, current and best streak, and a
+  short history in `chess.train.tactics.v1`. The puzzles are generated from
+  the user's own databases; there is no Lichess puzzle library, theme or
+  rating yet.
+- **Batch analysis (ANL-03)**: runs the same blunder check as the game
+  viewer over many games at once, filtered by White, Black, Event, Result,
+  max games (10–200) and depth (6–16, default 10). It shows a progress bar
+  for the game and position, and stores the remaining queue and the results
+  per database in `chess.train.batch.v1.<dbId>`. **Pause** keeps the queue
+  so **Resume** continues it later (even after a reload); **Cancel batch**
+  drops the queue but keeps results so far; **Clear results** empties both.
+  Results show accuracy, ACPL and blunders per side with depth and link to
+  the game viewer.
+
 ## Saved searches (SRCH-12)
 
 The *Search* page (`#/search`) saves the current criteria, sort order and
@@ -774,9 +809,11 @@ must offer them its source) is an open question for the project.
   `idEpoch` only says they changed).
 - Parallel queries on one database (see Limits): several readers per
   database instead of one mutex.
-- A fuller opening-book editor (OPEN-05 currently saves main lines), opening
-  drills, tactics training (TRN-01/03) and batch blunder checks (phase 4 of
-  the plan).
+- A fuller opening-book editor (OPEN-05 currently saves main lines) and
+  opening drills.
+- A shared puzzle library, themes and rating for the tactics trainer (TRN-01
+  currently generates puzzles from the user's own games with the browser
+  engine).
 - An encrypted "sealed" visibility, so a database is unreadable on the
   server's disk.
 - Material and pattern search (SRCH-05/06), on the server as in the app.

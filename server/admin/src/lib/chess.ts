@@ -174,6 +174,17 @@ export function playUci(chess: Chess, uci: string) {
   }
 }
 
+/** Every position along a main line, from the start to after the last legal move. */
+export function reviewFens(startFen: string | null, moves: { uci: string }[]): string[] {
+  const replay = new Chess(startFen || START_FEN);
+  const fens: string[] = [replay.fen()];
+  for (const m of moves) {
+    if (!playUci(replay, m.uci)) break;
+    fens.push(replay.fen());
+  }
+  return fens;
+}
+
 /** PV moves (UCI) from `fen` as SAN; stops at the first illegal one. */
 export function pvToSan(fen: string, pv: string[]): string[] {
   const c = new Chess(fen);

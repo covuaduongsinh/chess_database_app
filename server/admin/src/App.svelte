@@ -18,6 +18,7 @@
   import SearchPage from "./pages/SearchPage.svelte";
   import Setup from "./pages/Setup.svelte";
   import Signup from "./pages/Signup.svelte";
+  import Train from "./pages/Train.svelte";
   import TwicPage from "./pages/Twic.svelte";
   import Users from "./pages/Users.svelte";
 
@@ -27,6 +28,7 @@
     { id: "databases", label: "Databases" },
     { id: "search", label: "Search" },
     { id: "play", label: "Play" },
+    { id: "train", label: "Train" },
     { id: "import", label: "Import" },
     { id: "twic", label: "TWIC" },
     { id: "jobs", label: "Jobs" },
@@ -38,9 +40,10 @@
   type PageId = (typeof PAGES)[number]["id"];
   /** Pages for users who aren't admins: their own account, databases and cross-database search. */
   const USER_PAGES = PAGES.filter(
-    (p) => p.id === "account" || p.id === "databases" || p.id === "search" || p.id === "play",
+    (p) =>
+      p.id === "account" || p.id === "databases" || p.id === "search" || p.id === "play" || p.id === "train",
   );
-  const USER_PAGE_IDS = ["account", "databases", "search", "play"];
+  const USER_PAGE_IDS = ["account", "databases", "search", "play", "train"];
 
   let phase = $state<"loading" | "setup" | "login" | "ready" | "error">("loading");
   let me = $state<Me | null>(null);
@@ -206,6 +209,8 @@
       <SearchPage />
     {:else if page === "play"}
       <Play username={me.username} />
+    {:else if page === "train"}
+      <Train />
     {:else}
       <Databases admin={false} />
     {/if}
@@ -243,6 +248,8 @@
       <SearchPage />
     {:else if page === "play"}
       <Play username={me.username} />
+    {:else if page === "train"}
+      <Train />
     {:else if page === "import"}
       <Import />
     {:else if page === "jobs"}
