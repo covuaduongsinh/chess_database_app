@@ -15,14 +15,19 @@ import type {
   Disk,
   GameDetail,
   GamesAnswer,
+  GamesQuery,
   ImportFile,
   JobInfo,
   LinesAnswer,
   Me,
   NewToken,
   ReferenceTree,
+  RepertoireColor,
+  RepertoireLine,
   Role,
   SaveStarted,
+  SavedSearch,
+  SavedSearchQuery,
   SearchAnswer,
   SetupStatus,
   Share,
@@ -254,35 +259,25 @@ export const api = {
     }
     return request<SearchAnswer>("GET", `/search?${params}`);
   },
+
+  /** The caller's saved searches (SRCH-12), by name. */
+  savedSearches: () => request<SavedSearch[]>("GET", "/searches"),
+  saveSearch: (name: string, query: SavedSearchQuery) =>
+    request<SavedSearch>("POST", "/searches", { name, query }),
+  deleteSavedSearch: (id: number) => request<void>("DELETE", `/searches/${id}`),
+
+  /** The caller's personal repertoire lines (OPEN-05). */
+  repertoireLines: () => request<RepertoireLine[]>("GET", "/repertoire"),
+  saveRepertoireLine: (line: {
+    name: string;
+    color: RepertoireColor;
+    startFen: string | null;
+    moves: string[];
+  }) => request<RepertoireLine>("POST", "/repertoire", line),
+  deleteRepertoireLine: (id: number) => request<void>("DELETE", `/repertoire/${id}`),
 };
 
-/** The game list's query (`wire.rs` `GamesQuery`); empty fields match everything. */
-export interface GamesQuery {
-  offset?: number;
-  limit?: number;
-  sort?: string;
-  desc?: boolean;
-  white?: string;
-  black?: string;
-  ignoreColors?: boolean;
-  text?: string;
-  event?: string;
-  site?: string;
-  annotator?: string;
-  yearFrom?: number;
-  yearTo?: number;
-  ecoFrom?: string;
-  ecoTo?: string;
-  result?: "" | "whiteWins" | "blackWins" | "draw" | "decisive";
-  eloMin?: number;
-  eloMax?: number;
-  eloMode?: "" | "both" | "either" | "average";
-  movesMin?: number;
-  movesMax?: number;
-  annotatedOnly?: boolean;
-  fen?: string;
-  deleted?: "" | "hide" | "show" | "only";
-}
+export type { GamesQuery };
 
 /** Waits for a background job to finish; resolves when it's done. */
 export async function waitForJob(id: number, onProgress?: (done: number, total: number) => void): Promise<void> {

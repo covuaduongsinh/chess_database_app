@@ -5,8 +5,10 @@
   import Board from "../lib/Board.svelte";
   import AnalysisPanel from "../components/AnalysisPanel.svelte";
   import EnginePanel from "../components/EnginePanel.svelte";
+  import NoveltyPanel from "../components/NoveltyPanel.svelte";
   import ReferencePanel from "../components/ReferencePanel.svelte";
-  import type { Access, GameDetail, Headers } from "../lib/types";
+  import RepertoirePanel from "../components/RepertoirePanel.svelte";
+  import type { Access, GameDetail, Headers, RepertoireLine } from "../lib/types";
   import type { AnnotationUpdate } from "../lib/analysis";
   import {
     buildTree,
@@ -65,6 +67,7 @@
   let engineSnap = $state<EngineSnapshot | null>(null);
   let nextSyntheticId = -1;
   let loadSeq = 0;
+  let repertoireLines = $state<RepertoireLine[]>([]);
 
   // Move editor controls
   let arrowFrom = $state("");
@@ -174,6 +177,37 @@
   let pgnNow = $derived(serializePgn(headers, startFen, rootComment, tree));
   let mainLineIds = $derived(mainLinePath(tree));
   let mainLineMoves = $derived(resolve(tree, mainLineIds).moves);
+  /** Maps `<fen without counters>|<uci>` to the names of repertoire lines holding that move. */
+  let repertoireMoves = $derived.by(() => {
+    const map: Record<string, string[]> = {};
+    for (const line of repertoireLines) {
+      const chess = new Chess(line.startFen || START_FEN);
+      for (const uci of line.moves) {
+        const key = `${fenKey(chess.fen())}|${uci.toLowerCase()}`;
+        (map[key] ??= []).push(line.name);
+        if (!playUci(chess, uci)) break;
+      }
+    }
+    return map;
+  });
+  /** Move nodes (any branch) that are in the user's repertoire. */
+  let myMoveIds = $derived.by(() => {
+    const set = new Set<number>();
+    const walk = (node: PosNode, chess: Chess) => {
+      for (const child of node.children) {
+        const key = `${fenKey(chess.fen())}|${child.uci.toLowerCase()}`;
+        if (repertoireMoves[key]) set.add(child.id);
+        const next = new Chess(chess.fen());
+        if (playUci(next, child.uci)) walk(child.next, next);
+      }
+    };
+    try {
+      walk(tree, new Chess(appliedFen));
+    } catch {
+      // An unreadable start FEN leaves no repertoire highlighting.
+    }
+    return set;
+  });
   let mainLinePly = $derived.by(() => {
     const ml = mainLineIds;
     if (curPath.length <= ml.length && curPath.every((v, i) => v === ml[i])) return curPath.length;
@@ -288,6 +322,11 @@
     return uci.length > 4 ? uci.slice(0, 4) + uci[4].toLowerCase() : uci;
   }
 
+  /** A FEN's position fields only: board, turn, castling and en passant. */
+  function fenKey(fen: string): string {
+    return fen.split(" ").slice(0, 4).join(" ");
+  }
+
   /** Plays a UCI move from the board position, as an existing or synthetic variation. */
   function playMoveUci(raw: string) {
     const uci = normalizeUci(raw);
@@ -368,6 +407,12 @@
       playMoveUci(uci);
       await tick();
     }
+  }
+
+  async function playRepertoire(ucis: string[]) {
+    path = [];
+    await tick();
+    await playLine(ucis);
   }
 
   function selectMainLinePly(ply: number) {
@@ -663,6 +708,7 @@
       {#each node.nags as nag (nag)}
         {#if nagGlyph(nag)}<span class="nag">{nagGlyph(nag)}</span>{/if}
       {/each}
+      {#if myMoveIds.has(node.id)}<span class="my-move" title="In your repertoire">★</span>{/if}
       {#if node.shapes?.length}<span class="shape-dot" title={`${node.shapes.length} arrow(s)/square(s)`}></span>{/if}
     </button>
     {#if node.eval}<span class="eval-tag">{node.eval}</span>{/if}
@@ -1017,9 +1063,24 @@
         <ReferencePanel
           dbId={dbId}
           fen={pos.fen}
+          repertoire={repertoireMoves}
           onPlayUci={playMoveUci}
           onPlayLine={(ucis) => void playLine(ucis)}
           onOpenGame={onOpenGame}
+        />
+
+        <RepertoirePanel
+          startFen={appliedFen}
+          moves={mainLineMoves}
+          onChange={(lines) => (repertoireLines = lines)}
+          onPlayLine={(ucis) => void playRepertoire(ucis)}
+        />
+
+        <NoveltyPanel
+          startFen={appliedFen}
+          moves={mainLineMoves}
+          currentDbId={dbId}
+          onSelectPly={selectMainLinePly}
         />
       </div>
     </div>
@@ -1358,6 +1419,12 @@
 
   .move.active .nag {
     color: inherit;
+  }
+
+  .my-move {
+    color: #b8860b;
+    font-weight: 700;
+    margin-left: 0.12rem;
   }
 
   .shape-dot {

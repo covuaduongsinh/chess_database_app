@@ -844,6 +844,97 @@ pub enum SearchAnswer {
     Job { job: u64, database: String },
 }
 
+/// The search a saved search keeps (SRCH-12): a cross-database search's
+/// criteria and order (`query`) with the databases it searched (`all`, or
+/// `databases`). Paging is not kept: applying it starts at the first page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SavedSearchQuery {
+    pub query: GamesQuery,
+    /// Databases named with `db=`, none when `all` is set.
+    pub databases: Vec<String>,
+    /// Every database the caller may read.
+    pub all: bool,
+}
+
+/// Saves a search under a name for the caller (`POST /api/searches`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SavedSearchRequest {
+    pub name: String,
+    pub query: SavedSearchQuery,
+}
+
+/// A saved search as listed and returned when saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSearchDto {
+    pub id: i64,
+    pub name: String,
+    pub query: SavedSearchQuery,
+    /// Unix seconds.
+    pub created_at: i64,
+}
+
+/// The colour a repertoire line is for (OPEN-05): the side the user plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RepertoireColor {
+    #[default]
+    White,
+    Black,
+}
+
+impl RepertoireColor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RepertoireColor::White => "white",
+            RepertoireColor::Black => "black",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<RepertoireColor> {
+        match s {
+            "white" => Some(RepertoireColor::White),
+            "black" => Some(RepertoireColor::Black),
+            _ => None,
+        }
+    }
+
+    /// The side to move in a standard-chess FEN.
+    pub fn from_fen(fen: &str) -> RepertoireColor {
+        match fen.split_whitespace().nth(1) {
+            Some("b") => RepertoireColor::Black,
+            _ => RepertoireColor::White,
+        }
+    }
+}
+
+/// Saves a personal repertoire line (`POST /api/repertoire`): a name, the
+/// colour it is for, an optional starting FEN (the standard start when left
+/// out) and the moves as UCI strings (legal from that position).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RepertoireLineRequest {
+    pub name: String,
+    pub color: RepertoireColor,
+    pub start_fen: Option<String>,
+    pub moves: Vec<String>,
+}
+
+/// A personal repertoire line as listed and returned when saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepertoireLineDto {
+    pub id: i64,
+    pub name: String,
+    pub color: RepertoireColor,
+    pub start_fen: Option<String>,
+    pub moves: Vec<String>,
+    /// Unix seconds.
+    pub created_at: i64,
+}
+
 /// Rows per page at most.
 pub const MAX_PAGE: u32 = 500;
 

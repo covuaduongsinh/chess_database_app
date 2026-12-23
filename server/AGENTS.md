@@ -12,7 +12,7 @@ architecture, data directory, API, roles and what "private" guarantees.
 | `src/main.rs` | The CLI: `serve`, `admin create/password`, `healthcheck` |
 | `src/access.rs` | Who may do what with a database (`require`) |
 | `src/auth.rs` | Sessions (cookie + CSRF), bearer tokens, login throttling, the per-user rate limit |
-| `src/store.rs` | The SQLite metadata store (schema version 2) |
+| `src/store.rs` | The SQLite metadata store (schema version 4; saved searches, repertoire lines) |
 | `src/pool.rs` | Open databases, their caches, single-writer slot, idle closing |
 | `src/listing.rs` | What a game list shows (criteria, position, deleted), cached: the games route, the export and search share it |
 | `src/jobs.rs` | `chess-jobs` jobs with their database and user, kept in the store |

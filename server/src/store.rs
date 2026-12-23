@@ -15,7 +15,37 @@ use crate::error::{ApiError, ApiResult};
 use crate::wire::{Role, ShareAccess, Visibility};
 
 /// Schema version, in `PRAGMA user_version`.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 4;
+
+/// From version 3 to 4: personal repertoire lines (OPEN-05), per user and
+/// colour, the moves kept as a JSON array of UCI moves.
+const MIGRATE_4: &str = "
+CREATE TABLE repertoire_lines (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL CHECK (color IN ('white', 'black')),
+    start_fen TEXT,
+    moves TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX repertoire_lines_user ON repertoire_lines(user_id);
+";
+
+/// From version 2 to 3: saved searches (SRCH-12), one row per user and
+/// name, the query kept as JSON (never read by the store that doesn't need
+/// it, and never logged).
+const MIGRATE_3: &str = "
+CREATE TABLE saved_searches (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    query TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX saved_searches_name ON saved_searches(user_id, name COLLATE NOCASE);
+CREATE INDEX saved_searches_user ON saved_searches(user_id);
+";
 
 /// From version 1 to 2: game id epochs (compaction), e-mail addresses,
 /// ownership transfers, invites, password resets, jobs, the audit log,
@@ -290,6 +320,26 @@ pub struct TokenRow {
     pub last_used_at: Option<i64>,
 }
 
+/// A saved search row (SRCH-12): its query is JSON as the API stores it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedSearchRow {
+    pub id: i64,
+    pub name: String,
+    pub query: String,
+    pub created_at: i64,
+}
+
+/// A personal repertoire line (OPEN-05): moves as JSON of UCI strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepertoireRow {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+    pub start_fen: Option<String>,
+    pub moves: String,
+    pub created_at: i64,
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -351,13 +401,25 @@ impl Store {
         match version {
             0 => {
                 conn.execute_batch(&format!(
-                    "BEGIN; {SCHEMA} {MIGRATE_2} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                    "BEGIN; {SCHEMA} {MIGRATE_2} {MIGRATE_3} {MIGRATE_4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
             }
             1 => {
                 log::info!("updating the metadata store to schema version {SCHEMA_VERSION}");
                 conn.execute_batch(&format!(
-                    "BEGIN; {MIGRATE_2} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                    "BEGIN; {MIGRATE_2} {MIGRATE_3} {MIGRATE_4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                ))?;
+            }
+            2 => {
+                log::info!("updating the metadata store to schema version {SCHEMA_VERSION}");
+                conn.execute_batch(&format!(
+                    "BEGIN; {MIGRATE_3} {MIGRATE_4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                ))?;
+            }
+            3 => {
+                log::info!("updating the metadata store to schema version {SCHEMA_VERSION}");
+                conn.execute_batch(&format!(
+                    "BEGIN; {MIGRATE_4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
             }
             SCHEMA_VERSION => {}
@@ -603,6 +665,110 @@ impl Store {
             )?;
         }
         Ok(Some(user))
+    }
+
+    // ---- saved searches (SRCH-12) ------------------------------------------
+
+    /// Fails with a conflict when the user already has a saved search with
+    /// that name (in any case).
+    pub fn save_search(&self, user: i64, name: &str, query: &str) -> ApiResult<SavedSearchRow> {
+        let conn = self.conn();
+        let created = now();
+        match conn.execute(
+            "INSERT INTO saved_searches (user_id, name, query, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![user, name, query, created],
+        ) {
+            Ok(_) => Ok(SavedSearchRow {
+                id: conn.last_insert_rowid(),
+                name: name.to_owned(),
+                query: query.to_owned(),
+                created_at: created,
+            }),
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                Err(ApiError::conflict(format!("You already have a saved search named {name}")))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn saved_searches(&self, user: i64) -> ApiResult<Vec<SavedSearchRow>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, query, created_at FROM saved_searches WHERE user_id = ?1
+             ORDER BY name COLLATE NOCASE, id",
+        )?;
+        let rows = stmt
+            .query_map([user], |r| {
+                Ok(SavedSearchRow { id: r.get(0)?, name: r.get(1)?, query: r.get(2)?, created_at: r.get(3)? })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// False when the user has no such saved search.
+    pub fn delete_saved_search(&self, user: i64, id: i64) -> ApiResult<bool> {
+        Ok(self
+            .conn()
+            .execute("DELETE FROM saved_searches WHERE id = ?1 AND user_id = ?2", params![id, user])?
+            > 0)
+    }
+
+    // ---- repertoire (OPEN-05) ----------------------------------------------
+
+    pub fn save_repertoire_line(
+        &self,
+        user: i64,
+        name: &str,
+        color: &str,
+        start_fen: Option<&str>,
+        moves: &str,
+    ) -> ApiResult<RepertoireRow> {
+        let conn = self.conn();
+        let created = now();
+        conn.execute(
+            "INSERT INTO repertoire_lines (user_id, name, color, start_fen, moves, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![user, name, color, start_fen, moves, created],
+        )?;
+        Ok(RepertoireRow {
+            id: conn.last_insert_rowid(),
+            name: name.to_owned(),
+            color: color.to_owned(),
+            start_fen: start_fen.map(str::to_owned),
+            moves: moves.to_owned(),
+            created_at: created,
+        })
+    }
+
+    pub fn repertoire_lines(&self, user: i64) -> ApiResult<Vec<RepertoireRow>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, color, start_fen, moves, created_at FROM repertoire_lines
+             WHERE user_id = ?1 ORDER BY color, name COLLATE NOCASE, id",
+        )?;
+        let rows = stmt
+            .query_map([user], |r| {
+                Ok(RepertoireRow {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    color: r.get(2)?,
+                    start_fen: r.get(3)?,
+                    moves: r.get(4)?,
+                    created_at: r.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// False when the user has no such repertoire line.
+    pub fn delete_repertoire_line(&self, user: i64, id: i64) -> ApiResult<bool> {
+        Ok(self
+            .conn()
+            .execute("DELETE FROM repertoire_lines WHERE id = ?1 AND user_id = ?2", params![id, user])?
+            > 0)
     }
 
     // ---- databases ---------------------------------------------------------
@@ -1324,6 +1490,71 @@ mod tests {
         s.delete_sessions_of(u.id, None).unwrap();
         assert!(s.session(b"t1").unwrap().is_none());
         assert!(s.tokens(u.id).unwrap()[0].last_used_at.is_some());
+    }
+
+    #[test]
+    fn saved_searches_are_per_user_and_unique_in_any_case() {
+        let (dir, s) = store();
+        let a = s.create_user("a", "h", Role::User).unwrap();
+        let b = s.create_user("b", "h", Role::User).unwrap();
+        let first = s.save_search(a.id, "Carlsen", r#"{"white":"Carlsen"}"#).unwrap();
+        let list = s.saved_searches(a.id).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0], first);
+        assert_eq!(s.save_search(a.id, "carlsen", "{}").unwrap_err().status, 409);
+        // Another user may use the same name; lists stay their own.
+        let other = s.save_search(b.id, "carlsen", "{}").unwrap();
+        let list = s.saved_searches(b.id).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0], other);
+        assert_eq!(s.saved_searches(a.id).unwrap().len(), 1);
+        // Only the owner deletes.
+        assert!(!s.delete_saved_search(b.id, first.id).unwrap());
+        assert!(s.delete_saved_search(a.id, first.id).unwrap());
+        assert!(s.saved_searches(a.id).unwrap().is_empty());
+        // Users carry their saved searches away.
+        s.save_search(a.id, "Draws", "{}").unwrap();
+        s.delete_user(a.id).unwrap();
+        assert!(s.saved_searches(a.id).unwrap().is_empty());
+        // Opening a version 2 store migrates it to the current version.
+        drop(s);
+        let path = dir.path().join("v2.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&format!("BEGIN; {SCHEMA} {MIGRATE_2} PRAGMA user_version = 2; COMMIT;")).unwrap();
+        drop(conn);
+        let old = Store::open(&path).unwrap();
+        assert_eq!(old.conn().pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 4);
+        let u = old.create_user("old", "h", Role::User).unwrap();
+        old.save_search(u.id, "Kept", "{}").unwrap();
+    }
+
+    #[test]
+    fn repertoire_lines_are_per_user_and_follow_the_user() {
+        let (dir, s) = store();
+        let a = s.create_user("a", "h", Role::User).unwrap();
+        let b = s.create_user("b", "h", Role::User).unwrap();
+        let line = s.save_repertoire_line(a.id, "Najdorf", "black", None, r#"["e2e4"]"#).unwrap();
+        assert_eq!(s.repertoire_lines(a.id).unwrap(), vec![line.clone()]);
+        assert!(s.repertoire_lines(b.id).unwrap().is_empty());
+        assert!(!s.delete_repertoire_line(b.id, line.id).unwrap());
+        assert!(s.delete_repertoire_line(a.id, line.id).unwrap());
+        assert!(s.repertoire_lines(a.id).unwrap().is_empty());
+        s.save_repertoire_line(a.id, "Kept", "white", Some("fen"), "[]").unwrap();
+        s.delete_user(a.id).unwrap();
+        assert!(s.repertoire_lines(a.id).unwrap().is_empty());
+        // Opening a version 3 store migrates it to version 4.
+        drop(s);
+        let path = dir.path().join("v3.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&format!(
+            "BEGIN; {SCHEMA} {MIGRATE_2} {MIGRATE_3} PRAGMA user_version = 3; COMMIT;"
+        ))
+        .unwrap();
+        drop(conn);
+        let old = Store::open(&path).unwrap();
+        assert_eq!(old.conn().pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 4);
+        let u = old.create_user("old", "h", Role::User).unwrap();
+        old.save_repertoire_line(u.id, "Line", "white", None, r#"["e2e4"]"#).unwrap();
     }
 
     #[test]

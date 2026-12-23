@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { api, waitForJob, type GamesQuery } from "../lib/api";
   import { count } from "../lib/format";
-  import type { Database, SearchAnswer, SearchPage } from "../lib/types";
+  import type { Database, SavedSearch, SearchAnswer, SearchPage } from "../lib/types";
 
   let dbs = $state<Database[]>([]);
   let chosen = $state<string[]>([]);
@@ -39,6 +39,13 @@
   let error = $state("");
   let page = $state<SearchPage | null>(null);
 
+  // Saved searches (SRCH-12).
+  let saved = $state<SavedSearch[]>([]);
+  let saveName = $state("");
+  let saving = $state(false);
+  let savedError = $state("");
+  let savedNote = $state("");
+
   let seq = 0;
 
   function optNum(s: string): number | undefined {
@@ -48,10 +55,9 @@
     return Number.isFinite(n) ? n : undefined;
   }
 
-  function query(): GamesQuery & { db?: string[]; all?: boolean } {
-    const q: GamesQuery & { db?: string[]; all?: boolean } = {
-      offset,
-      limit,
+  /** The criteria and order, without the database scope or paging. */
+  function criteria(): GamesQuery {
+    return {
       sort: sort || undefined,
       desc: desc || undefined,
       text: text.trim() || undefined,
@@ -75,6 +81,10 @@
       deleted: deleted || undefined,
       fen: fen.trim() || undefined,
     };
+  }
+
+  function query(): GamesQuery & { db?: string[]; all?: boolean } {
+    const q: GamesQuery & { db?: string[]; all?: boolean } = { ...criteria(), offset, limit };
     if (all) q.all = true;
     else q.db = chosen;
     return q;
@@ -188,7 +198,112 @@
     if (all) chosen = [];
   }
 
+  function numText(n: number | null | undefined): string {
+    return n === null || n === undefined ? "" : String(n);
+  }
+
+  async function loadSaved() {
+    try {
+      saved = await api.savedSearches();
+    } catch (e) {
+      savedError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  async function saveCurrent() {
+    savedError = "";
+    savedNote = "";
+    const name = saveName.trim();
+    if (!name) {
+      savedError = "Give this search a name.";
+      return;
+    }
+    if (!canSearch()) {
+      savedError = "Choose at least one database (or all) before saving.";
+      return;
+    }
+    saving = true;
+    try {
+      const created = await api.saveSearch(name, {
+        query: criteria(),
+        databases: all ? [] : [...chosen],
+        all,
+      });
+      saveName = "";
+      saved = [...saved, created].sort(
+        (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id - b.id,
+      );
+      savedNote = `Saved "${created.name}".`;
+    } catch (e) {
+      savedError = e instanceof Error ? e.message : String(e);
+    } finally {
+      saving = false;
+    }
+  }
+
+  function applySaved(s: SavedSearch) {
+    savedError = "";
+    savedNote = "";
+    const q = s.query.query;
+    text = q.text ?? "";
+    white = q.white ?? "";
+    black = q.black ?? "";
+    ignoreColors = q.ignoreColors ?? false;
+    event = q.event ?? "";
+    site = q.site ?? "";
+    annotator = q.annotator ?? "";
+    yearFrom = numText(q.yearFrom);
+    yearTo = numText(q.yearTo);
+    ecoFrom = q.ecoFrom ?? "";
+    ecoTo = q.ecoTo ?? "";
+    result = q.result ?? "";
+    eloMin = numText(q.eloMin);
+    eloMax = numText(q.eloMax);
+    eloMode = q.eloMode === "either" || q.eloMode === "average" ? q.eloMode : "both";
+    movesMin = numText(q.movesMin);
+    movesMax = numText(q.movesMax);
+    annotatedOnly = q.annotatedOnly ?? false;
+    fen = q.fen ?? "";
+    deleted = q.deleted === "show" || q.deleted === "only" ? q.deleted : "";
+    sort = q.sort ?? "";
+    desc = q.desc ?? false;
+    offset = 0;
+    if (s.query.all) {
+      all = true;
+      chosen = [];
+    } else {
+      all = false;
+      const readable = new Set(dbs.map((d) => d.id));
+      chosen = s.query.databases.filter((id) => readable.has(id));
+      if (chosen.length !== s.query.databases.length) {
+        savedNote =
+          chosen.length > 0
+            ? "Some databases in this saved search are no longer available to you; searching the rest."
+            : "None of this saved search's databases are available to you any more.";
+      }
+    }
+    void fetchPage();
+  }
+
+  async function removeSaved(s: SavedSearch) {
+    savedError = "";
+    savedNote = "";
+    try {
+      await api.deleteSavedSearch(s.id);
+      saved = saved.filter((x) => x.id !== s.id);
+      savedNote = `Deleted "${s.name}".`;
+    } catch (e) {
+      savedError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  function scopeLabel(s: SavedSearch): string {
+    if (s.query.all) return "all readable databases";
+    return `${s.query.databases.length} database${s.query.databases.length === 1 ? "" : "s"}`;
+  }
+
   onMount(async () => {
+    void loadSaved();
     try {
       const list = await api.myDatabases();
       dbs = list.filter((d) => d.access !== null);
@@ -293,6 +408,45 @@
       </div>
     </div>
   </details>
+
+  <div class="saved-panel">
+    <h3>Saved searches</h3>
+    <div class="quick-row">
+      <input
+        type="text"
+        placeholder="Name this search"
+        aria-label="Name for this search"
+        bind:value={saveName}
+        onkeydown={(e) => e.key === "Enter" && saveCurrent()}
+      />
+      <button onclick={saveCurrent} disabled={saving || !canSearch()}>Save search</button>
+    </div>
+    {#if savedError}<p class="error" role="alert">{savedError}</p>{/if}
+    {#if savedNote}<p class="muted small" role="status">{savedNote}</p>{/if}
+    {#if saved.length > 0}
+      <ul class="saved-list">
+        {#each saved as s (s.id)}
+          <li class="saved-item">
+            <span class="saved-name">{s.name}</span>
+            <span class="muted small">({scopeLabel(s)})</span>
+            <span class="saved-actions">
+              <button
+                onclick={() => applySaved(s)}
+                disabled={loading}
+                aria-label={`Apply saved search ${s.name}`}>Apply</button
+              >
+              <button
+                onclick={() => removeSaved(s)}
+                aria-label={`Delete saved search ${s.name}`}>Delete</button
+              >
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="muted small">No saved searches yet. Set the databases and criteria above, then save them under a name.</p>
+    {/if}
+  </div>
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if note}<p class="muted small" role="status">{note}</p>{/if}
@@ -450,6 +604,44 @@
 
   .advanced label.wide input {
     width: 100%;
+  }
+
+  .saved-panel {
+    margin-top: 0.8rem;
+    padding: 0.6rem 0.7rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+
+  .saved-panel h3 {
+    margin: 0 0 0.4rem;
+    font-size: 0.95rem;
+  }
+
+  .saved-list {
+    list-style: none;
+    padding: 0;
+    margin: 0.5rem 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .saved-item {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.6rem;
+    align-items: center;
+  }
+
+  .saved-name {
+    font-weight: 600;
+  }
+
+  .saved-actions {
+    display: inline-flex;
+    gap: 0.35rem;
+    margin-left: auto;
   }
 
   .db-totals {

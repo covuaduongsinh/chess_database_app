@@ -8,6 +8,7 @@ pub(crate) mod games;
 pub(crate) mod imports;
 pub(crate) mod jobs;
 pub(crate) mod maintenance;
+mod repertoire;
 mod search;
 mod transfers;
 
@@ -64,6 +65,10 @@ pub fn api(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/databases/{db}/import", post(imports::upload).layer(DefaultBodyLimit::disable()))
         .route("/databases/{db}/import-file", post(imports::import_file))
         .route("/search", get(search::search))
+        .route("/searches", get(search::saved_searches).post(search::save_search))
+        .route("/searches/{search}", delete(search::delete_saved_search))
+        .route("/repertoire", get(repertoire::lines).post(repertoire::save))
+        .route("/repertoire/{line}", delete(repertoire::delete))
         .route("/jobs/{job}", get(jobs::job))
         .route("/jobs/{job}/cancel", post(jobs::cancel))
         .route("/admin/users", get(admin::users).post(admin::create_user))

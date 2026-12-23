@@ -11,13 +11,16 @@ conventions for working on it are in
 
 Besides reading and imports it has: editing and saving games, the games
 reaching a position (SRCH-03), PGN export, searches across databases
-(SRCH-13), deleting games, duplicates (DB-08) and compaction, deleting users,
+(SRCH-13), saved searches (SRCH-12), personal repertoire lines (OPEN-05),
+novelty checks against a reference database (OPEN-10), deleting games,
+duplicates (DB-08) and compaction, deleting users,
 ownership transfers, invites and reset links, jobs that survive a restart,
 online backups, rate limits, an audit log, metrics and TWIC updates (NET-06).
 
-Not yet (see [What's next](#whats-next)): personal opening books, tactics
-training, sync with the desktop app, the desktop client, an offline copy of a
-database, parallel queries on one database, encrypted ("sealed") databases.
+Not yet (see [What's next](#whats-next)): a full opening-book editor beyond
+saved repertoire lines, tactics training, sync with the desktop app, the
+desktop client, an offline copy of a database, parallel queries on one
+database, encrypted ("sealed") databases.
 
 ## Architecture
 
@@ -344,6 +347,12 @@ desktop client can share the types later.
 | `POST /api/databases/{id}/duplicates/{job}/delete` | write, the report's | Marks the copies as deleted, after giving each kept game what it lacked of them (as the app's Find duplicates does) → `{marked, filled, left}`. Refused (409) once the database changed since the search |
 | `POST /api/databases/{id}/compact` | owner | Compacts the database in a job (DB-06): games marked as deleted go for good and **the games are renumbered**; then the position index is built again. Refused (409) while another write job runs on it |
 | `GET /api/search?db=A&db=B…` | read on each | SRCH-13: the games of several databases in one list, with the game list's criteria (`fen=` too), sort and paging; `all=true` instead of `db=` searches every database one may read (at most 64). Naming a database one may not read answers 404 for the whole search, as every route does for it. `{"kind":"ready", total, offset, databases: [{id, name, total}], rows: [{database, databaseName, row}]}`, or `{"kind":"job", job, database}` while a database's position index is far behind |
+| `GET /api/searches` | any | SRCH-12: the caller's saved searches by name: `[{id, name, query: {query, databases, all}, createdAt}]`; `query` is the `/api/search` criteria and order in `GamesQuery` form, without paging (always `offset=0, limit=null`). One's own only |
+| `POST /api/searches` | any | `{name, query: {query, databases, all}}`: saves a search under a name (trimmed); exactly one of `all=true` or `databases` (at most 64 well-formed ids) must be set, and the stored query is at most 16 KiB  `201` with the saved row; 409 `conflict` when the caller already has a saved search with that name in any case |
+| `DELETE /api/searches/{id}` | any | Forgets one of the caller's saved searches (`204`); 404 for someone else's or an unknown id |
+| `GET /api/repertoire` | any | OPEN-05: the caller's personal repertoire lines, White first then by name: `[{id, name, color: "white"\|"black", startFen: string\|null, moves: [uci…], createdAt}]`. One's own only |
+| `POST /api/repertoire` | any | `{name, color, startFen?, moves}`: saves one personal line (`201` with the row). `name` 1–100 chars; 1–1000 moves, each a legal UCI move from the start (standard start when `startFen` is absent, or a valid FEN whose side to move matches `color`). Moves are canonicalised to lower-case UCI. Personal content is never written to the audit log |
+| `DELETE /api/repertoire/{id}` | any | Forgets one of the caller's repertoire lines (`204`); 404 for someone else's or an unknown id |
 | `GET /api/jobs/{n}` | read on its database | Its state and progress; its import `report` for who started it and the owner |
 | `POST /api/jobs/{n}/cancel` | who started it, or the owner | |
 
@@ -627,6 +636,41 @@ server has no new routes for them and computes nothing.
   `SetUp`/`FEN` when it started from a position. The page shows the link to
   the saved game and offers *Retry save* if saving failed. A failed save is
   never silent.
+- **Novelty check (OPEN-10)**: the *Novelty check* panel in the game viewer
+  checks every main-line move against a chosen reference database's position
+  index (one `/tree?fen=` query per move, run in the browser). A move no
+  reference game played at that position is marked **N**; the panel shows
+  how many reference games reached the position and the strongest predecessor
+  games (when the position was reached at all), and warns when the reference
+  index is incomplete, partial or limited in plies. Clicking a move jumps to
+  the position after it. No new server routes are needed.
+
+## Saved searches (SRCH-12)
+
+The *Search* page (`#/search`) saves the current criteria, sort order and
+database scope (named databases or *All my readable databases*) under a
+name, with **Save search** in the *Saved searches* panel. Names are unique
+per user in any case (a duplicate answers 409 and shows the message). Each
+saved search in the list can be applied with **Apply** — it restores the
+form, selects the databases that are still readable (noting any that are no
+longer available) and runs the search from the first page — or removed with
+**Delete**. Saved searches belong to the user, survive restarts and follow
+the user's account. The stored query holds criteria only, never game
+content; like search criteria in general, it is never written to the audit
+log.
+
+## Personal repertoire (OPEN-05)
+
+In the game viewer, the *My repertoire* panel saves the game's main line under
+a name for White or Black (the colour defaults to the side to move in the
+starting position; the server refuses a line whose colour doesn't match the
+start FEN). Saved lines are kept per user in the metadata store (schema v4)
+as validated UCI move lists, are never shared in a database and never written
+to the audit log. The notation marks every move that belongs to one of the
+user's lines with a ★, and the *Opening tree* adds a **★ mine** badge beside
+the moves in the caller's repertoire. Each listed line can be replayed on the
+board with **Play** (when its starting position matches the current game's)
+or removed with **Delete**.
 
 ## Limits, and what changes for many users
 
@@ -730,8 +774,9 @@ must offer them its source) is an open question for the project.
   `idEpoch` only says they changed).
 - Parallel queries on one database (see Limits): several readers per
   database instead of one mutex.
-- Personal opening books (OPEN-05), opening drills (OPEN-10), tactics
-  training (TRN-01/03) and batch blunder checks (phase 4 of the plan).
+- A fuller opening-book editor (OPEN-05 currently saves main lines), opening
+  drills, tactics training (TRN-01/03) and batch blunder checks (phase 4 of
+  the plan).
 - An encrypted "sealed" visibility, so a database is unreadable on the
   server's disk.
 - Material and pattern search (SRCH-05/06), on the server as in the app.

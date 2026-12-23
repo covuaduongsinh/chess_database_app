@@ -11,9 +11,20 @@
     /** Plays a sequence of moves from the current position. */
     onPlayLine: (ucis: string[]) => void;
     onOpenGame: (id: number) => void;
+    /** Repertoire moves keyed `<fen without counters>|<uci>`. */
+    repertoire?: Record<string, string[]>;
   }
 
-  let { dbId, fen, onPlayUci, onPlayLine, onOpenGame }: Props = $props();
+  let { dbId, fen, onPlayUci, onPlayLine, onOpenGame, repertoire = {} }: Props = $props();
+
+  function fenKey(f: string): string {
+    return f.split(" ").slice(0, 4).join(" ");
+  }
+
+  function repertoireNames(uci: string | null | undefined): string[] {
+    if (!uci) return [];
+    return repertoire[`${fenKey(fen)}|${uci.toLowerCase()}`] ?? [];
+  }
 
   let loading = $state(false);
   let error = $state("");
@@ -164,6 +175,9 @@
                     <button class="move-link" onclick={() => m.row.uci && onPlayUci(m.row.uci)} disabled={!m.row.uci}>
                       {moveRowText(m)}
                     </button>
+                    {#if repertoireNames(m.row.uci).length > 0}
+                      <span class="my-move" title={`In your repertoire: ${repertoireNames(m.row.uci).join(", ")}`}>★ mine</span>
+                    {/if}
                   </td>
                   <td class="num">{m.row.games.toLocaleString()}</td>
                   <td class="num small muted">
@@ -426,5 +440,13 @@
   .refresh {
     margin-top: 0.5rem;
     font-size: 0.82rem;
+  }
+
+  .my-move {
+    color: #b8860b;
+    font-weight: 700;
+    font-size: 0.78rem;
+    margin-left: 0.3rem;
+    white-space: nowrap;
   }
 </style>

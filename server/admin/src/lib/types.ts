@@ -452,3 +452,61 @@ export interface SearchPage {
 export type SearchAnswer =
   | ({ kind: "ready" } & SearchPage)
   | { kind: "job"; job: number; database: string };
+
+/** The game list's query (`wire.rs` `GamesQuery`); empty fields match everything. */
+export interface GamesQuery {
+  offset?: number;
+  limit?: number | null;
+  sort?: string | null;
+  desc?: boolean;
+  white?: string;
+  black?: string;
+  ignoreColors?: boolean;
+  text?: string;
+  event?: string;
+  site?: string;
+  annotator?: string;
+  yearFrom?: number | null;
+  yearTo?: number | null;
+  ecoFrom?: string;
+  ecoTo?: string;
+  result?: "" | "whiteWins" | "blackWins" | "draw" | "decisive" | null;
+  eloMin?: number | null;
+  eloMax?: number | null;
+  eloMode?: "" | "both" | "either" | "average";
+  movesMin?: number | null;
+  movesMax?: number | null;
+  annotatedOnly?: boolean;
+  fen?: string | null;
+  deleted?: "" | "hide" | "show" | "only";
+}
+
+/** A saved search's query (SRCH-12): criteria, order and database scope, without paging. */
+export interface SavedSearchQuery {
+  query: GamesQuery;
+  databases: string[];
+  all: boolean;
+}
+
+/** A saved search as listed (`GET /api/searches`). */
+export interface SavedSearch {
+  id: number;
+  name: string;
+  query: SavedSearchQuery;
+  createdAt: number;
+}
+
+/** The colour a repertoire line is for (OPEN-05): the side one plays. */
+export type RepertoireColor = "white" | "black";
+
+/** A personal repertoire line (`GET /api/repertoire`). */
+export interface RepertoireLine {
+  id: number;
+  name: string;
+  color: RepertoireColor;
+  /** The standard start when null. */
+  startFen: string | null;
+  /** UCI moves, legal from the start. */
+  moves: string[];
+  createdAt: number;
+}

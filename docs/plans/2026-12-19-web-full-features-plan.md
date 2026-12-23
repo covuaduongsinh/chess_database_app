@@ -197,9 +197,36 @@ những phần không đòi hỏi tài nguyên cục bộ.
 
 ### Giai đoạn 4 — Khai cuộc, tìm kiếm & huấn luyện (chọn lọc)
 
-- [ ] Khung tìm kiếm nâng cao dùng hết tiêu chí + lưu tìm kiếm; tìm nhiều CSDL
+- [x] Khung tìm kiếm nâng cao dùng hết tiêu chí + lưu tìm kiếm; tìm nhiều CSDL
   (SRCH-01/12/13).
-- [ ] Kho nước đi cá nhân / kho khai cuộc (OPEN-05) + dò nước mới (OPEN-10).
+  > SRCH-01/13 đã có từ giai đoạn 1. SRCH-12 saved searches xong trong mã
+  > nguồn 2026-12-23: metadata store schema v3 bảng `saved_searches` (per-user,
+  > tên duy nhất không phân biệt hoa/thường), API `GET/POST /api/searches`,
+  > `DELETE /api/searches/{id}` (chuẩn hóa bỏ paging, kiểm tra `all` hoặc danh
+  > sách id CSDL tối đa 64, ≤16 KiB, không ghi tiêu chí vào audit log), panel
+  > *Saved searches* trên trang Search (Save/Apply/Delete, báo lỗi trùng tên,
+  > CSDL không còn quyền). Đã chạy `cargo test -p chess-server` (trừ test
+  > `permissions` lỗi sẵn trên Windows), `cargo clippy`, `server/admin` check +
+  > test 24/24 + build, và smoke headless UI local đạt (CSP/console sạch).
+  > Chưa deploy lên live.
+- [x] Kho nước đi cá nhân / kho khai cuộc (OPEN-05) + dò nước mới (OPEN-10).
+  > OPEN-10 xong trong mã nguồn 2026-12-23: panel **Novelty check** trong
+  > GameViewer (`NoveltyPanel.svelte`) duyệt từng nước dòng chính, hỏi
+  > `/tree?fen=` của CSDL tham chiếu chọn được, đánh dấu **N** nếu nước chưa
+  > từng được chơi ở thế cờ đó, hiện số ván tham chiếu và top ván tiền nhiệm;
+  > cảnh báo khi index chưa đủ/đang cập nhật/quá `maxPly`; bấm nước để nhảy
+  > tới thế sau nước đó. Không cần API mới.
+  > OPEN-05 xong trong mã nguồn 2026-12-23: metadata store schema v4 bảng
+  > `repertoire_lines` (per-user, cascade khi xóa user), API
+  > `GET/POST /api/repertoire`, `DELETE /api/repertoire/{id}` (kiểm tra tên,
+  > 1–1000 nước UCI hợp lệ từ FEN bắt đầu, màu khớp bên đi, chuẩn hóa chữ
+  > thường, không ghi audit log), panel **My repertoire** trong GameViewer
+  > (lưu dòng chính theo tên + màu, danh sách Play/Delete), highlight ★ trên
+  > notation và badge **★ mine** trong ReferencePanel; test Rust unit +
+  > integration `server/tests/repertoire.rs` + migration v3→v4. Đã chạy
+  > `server/admin` check + test 24/24 + build, `cargo clippy`, smoke headless
+  > UI local đạt (lưu Ruy Lopez, 5 sao notation, ★ mine cột e4, Play nhảy tới
+  > 3.Bb5, Delete xóa sạch highlight + API, CSP/console/network sạch).
 - [ ] Bài tập chiến thuật, đoán nước đi (TRN-01/03) nếu cần.
 - [ ] Batch blunder check chạy client hoặc job server có kiểm soát tải.
 
@@ -215,6 +242,12 @@ những phần không đòi hỏi tài nguyên cục bộ.
 - **Tìm thế cờ:** đang xem ván, bấm **Search this position** — danh sách lọc
   theo FEN, có nút *clear* để bỏ lọc. Ngoài ra mở **Filters** để lọc đầu ván,
   Elo, ECO, số nước, ván đã xóa…
+- **Lưu tìm kiếm / tìm nhiều CSDL:** mở trang **Search** (`#/search`), chọn
+  các CSDL (hoặc *All my readable databases*), điền tiêu chí rồi đặt tên và
+  bấm **Save search** để lưu vào *Saved searches*. Sau này bấm **Apply** để
+  khôi phục tiêu chí và chạy lại tìm kiếm, hoặc **Delete** để xóa. Tên không
+  trùng nhau (không phân biệt hoa/thường); các CSDL không còn quyền đọc sẽ
+  được bỏ qua và có ghi chú.
 - **Phân tích:** bật **Enable Stockfish 19 Lite WASM** trong panel Engine;
   chọn Depth/MultiPV; điểm và PV là kết quả thật chạy trong trình duyệt. Bấm
   điểm để đi nước đầu, bấm **▶ line** để diễn cả dòng thành biến tạm.
@@ -228,6 +261,13 @@ những phần không đòi hỏi tài nguyên cục bộ.
   thế cờ hiện tại sang trang Play.
 - **Khai cuộc:** panel Reference hiện cây khai cuộc, tỉ lệ thắng/hòa/thua,
   ván tiêu biểu và các dòng hay gặp; bấm một nước/dòng để đi trên bàn.
+- **Dò nước mới:** trong ván, panel **Novelty check** → chọn CSDL tham chiếu →
+  **Check main line**; nước không có trong CSDL tham chiếu được đánh dấu **N**,
+  kèm số ván đã đi tới thế cờ trước đó và các ván tiền nhiệm tiêu biểu.
+- **Kho nước đi cá nhân:** trong ván, panel **My repertoire** → nhập tên, chọn
+  màu, bấm **Save main line** để lưu dòng chính; nước thuộc kho có ★ trong
+  notation và **★ mine** trong cây khai cuộc. Mỗi dòng có **Play** để phát lại
+  trên bàn và **Delete** để xóa. Kho thuộc riêng từng người dùng.
 - **Tải dữ liệu:** **Export PGN** ở đầu trang CSDL tải toàn bộ; trong ván có
   **Copy FEN / Copy PGN / Download PGN**.
 - **Tạo CSDL:** nút **New database** (chọn Private / Shared / Server-wide).
