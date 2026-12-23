@@ -208,7 +208,13 @@ những phần không đòi hỏi tài nguyên cục bộ.
   > CSDL không còn quyền). Đã chạy `cargo test -p chess-server` (trừ test
   > `permissions` lỗi sẵn trên Windows), `cargo clippy`, `server/admin` check +
   > test 24/24 + build, và smoke headless UI local đạt (CSP/console sạch).
-  > Chưa deploy lên live.
+  > Đã deploy live 2026-12-23 (image build mới, asset
+  > `index-CXe6GfUc.js`/`index-bVIPNZfU.css`, health ok); smoke headless live
+  > đạt (lưu/trùng/tên/Apply/Delete saved search; lưu dòng repertoire, 5 ★
+  > notation, ★ mine cột e4, Play tới 3.Bb5+, novelty N đúng + predecessors;
+  > Delete sạch highlight/API; CSP chỉ còn `style-src-elem inline` do
+  > Kaspersky inject, không lỗi console/network). Sau smoke live còn đúng 5
+  > CSDL thật, user `admin`, 0 saved search, 0 repertoire.
 - [x] Kho nước đi cá nhân / kho khai cuộc (OPEN-05) + dò nước mới (OPEN-10).
   > OPEN-10 xong trong mã nguồn 2026-12-23: panel **Novelty check** trong
   > GameViewer (`NoveltyPanel.svelte`) duyệt từng nước dòng chính, hỏi
